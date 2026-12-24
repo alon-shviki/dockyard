@@ -53,5 +53,6 @@ test('requests from other sites and to other clusters are refused', async (t) =>
   assert.equal(await post('/api/contexts', ok), 200);
   assert.equal(await post('/api/constructor', ok), 404);
   assert.equal(await post('/api/docker.logs', ok, '{"id":"-f"}'), 400);
+  assert.equal(await post('/api/docker.logs', ok, 'null'), 400);
   assert.equal(await post('/api/k8s.get', ok, '{"ctx":"no-such-local-cluster","kind":"pods"}'), 403);
 });

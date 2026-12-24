@@ -150,7 +150,9 @@ async function readBody(req) {
     if ((size += c.length) > 5 << 20) bad('Request too large');
     chunks.push(c);
   }
-  try { return JSON.parse(Buffer.concat(chunks).toString() || '{}'); } catch { return bad('Invalid JSON'); }
+  let body;
+  try { body = JSON.parse(Buffer.concat(chunks).toString() || '{}'); } catch { bad('Invalid JSON'); }
+  return body && typeof body === 'object' ? body : bad('Expected a JSON object');
 }
 
 // ---------- http ----------
@@ -179,7 +181,7 @@ async function handle(req, res) {
   if (req.headers['x-dockyard'] !== '1') return json(403, { ok: false, err: 'Forbidden' });
 
   const id = req.url.slice(5);
-  if (id === 'contexts') return json(200, { ok: true, contexts: await contexts() });
+  if (id === 'contexts') return json(200, { ok: true, contexts: (await contexts()).map(({ name, local }) => ({ name, local })) });
   if (!Object.hasOwn(ACTIONS, id)) return json(404, { ok: false, err: 'Unknown action' });
   const action = ACTIONS[id];
   const p = await readBody(req);
