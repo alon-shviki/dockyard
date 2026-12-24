@@ -1,0 +1,8 @@
+{
+  "name": "dockyard",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Local control panel for Docker and Kubernetes",
+  "scripts": { "start": "node server.js", "test": "node --test test.js" },
+  "engines": { "node": ">=20" }
+}
