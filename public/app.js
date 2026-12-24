@@ -17,9 +17,12 @@ function h(tag, props = {}, ...kids) {
 const post = (action, params, signal) => fetch(`/api/${action}`, {
   method: 'POST', headers: { 'x-dockyard': '1' }, body: JSON.stringify(params || {}), signal,
 });
+// Leaving a page cancels its reads, so they cannot use up the browser's 6 connections. Changes are never cancelled.
+const READS = /^(contexts|k8s\.get|helm\.list|docker\.(containers|stats|images|volumes|networks)|cluster\.(minikube|kind))$/;
+let reads = new AbortController();
 async function api(action, params) {
   let r;
-  try { r = await (await post(action, params)).json(); } catch { throw new Error('Dockyard server is not reachable. Is "npm start" still running?'); }
+  try { r = await (await post(action, params, READS.test(action) ? reads.signal : undefined)).json(); } catch { throw new Error('Dockyard server is not reachable. Is "npm start" still running?'); }
   if (!r.ok) throw new Error(r.err || 'Command failed');
   return r;
 }
@@ -90,7 +93,8 @@ function openStream(...args) { runStream(...args); }
 async function runStream(title, action, params, top) {
   const old = panels.find((p) => p.title === title);
   if (old) closePanel(old);
-  const p = { title, pre: h('pre', { tabIndex: 0 }), abort: new AbortController() };
+  if (panels.filter((x) => x.live).length >= 4) return say('Four live tabs are already open. Close one first.');
+  const p = { title, pre: h('pre', { tabIndex: 0 }), abort: new AbortController(), live: true };
   panels.push(p);
   show(p);
   const add = (s) => {
@@ -106,7 +110,7 @@ async function runStream(title, action, params, top) {
     for (let r; !(r = await reader.read()).done;) add(r.value);
   } catch (e) {
     if (e.name !== 'AbortError') add(`\n[connection lost: ${e.message}]`);
-  } finally { refresh(); }
+  } finally { p.live = false; refresh(); }
 }
 
 // ---------- helpers for rows ----------
@@ -396,6 +400,8 @@ const NAV = {
 };
 let view;
 let rows = null;
+const cache = new Map(); // last rows per page, shown at once while fresh ones load
+const cacheKey = () => [view, ctx, namespace].join('|');
 let token = 0;
 let timer;
 
@@ -445,6 +451,7 @@ async function refresh() {
     const next = await v.load();
     if (mine !== token) return;
     rows = next;
+    cache.set(cacheKey(), next);
     if ($('status').dataset.from === 'load') $('status').textContent = '';
     render();
   } catch (e) {
@@ -481,12 +488,14 @@ function go() {
   const next = location.hash.slice(1);
   view = Object.hasOwn(views, next) ? next : 'containers';
   const v = views[view];
-  rows = null;
+  reads.abort();
+  reads = new AbortController();
+  rows = cache.get(cacheKey()) || null;
   document.title = `${v.title} · Dockyard`;
   $('title').textContent = v.title;
   $('filter').value = '';
   $('status').textContent = '';
-  $('content').replaceChildren(h('p', { class: 'empty' }, 'Loading…'));
+  if (rows) render(); else $('content').replaceChildren(h('p', { class: 'empty' }, 'Loading…'));
   $('tools').replaceChildren(...(v.tools?.() || []).map((b) => button(b, 'tool')));
   $('nav').replaceChildren(h('div', { class: 'brand' }, 'Dockyard'), ...Object.entries(NAV).flatMap(([title, items]) => [
     h('h2', {}, title), ...items.map((i) => h('a', { href: `#${i}`, 'aria-current': i === view ? 'page' : null }, views[i].title))]));

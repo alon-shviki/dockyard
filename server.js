@@ -1,5 +1,6 @@
 'use strict';
 const http = require('node:http');
+const net = require('node:net');
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawn, execFile } = require('node:child_process');
@@ -91,7 +92,21 @@ function isLocalCluster(cluster = {}) {
 
 function contextsFrom(config) {
   const clusters = Object.fromEntries((config.clusters || []).map((c) => [c.name, c.cluster]));
-  return (config.contexts || []).map((c) => ({ name: c.name, local: isLocalCluster(clusters[c.context.cluster]) }));
+  return (config.contexts || []).map((c) => ({
+    name: c.name, local: isLocalCluster(clusters[c.context.cluster]), server: clusters[c.context.cluster]?.server,
+  }));
+}
+
+// kubectl and helm wait 30 to 40 seconds for a stopped cluster, so check the port first.
+function reachable(server, ms = 1000) {
+  return new Promise((resolve) => {
+    const u = new URL(server);
+    const s = net.connect({ host: u.hostname.replace(/^\[|\]$/g, ''), port: Number(u.port) || (u.protocol === 'http:' ? 80 : 443) });
+    const end = (up) => { s.destroy(); resolve(up); };
+    s.setTimeout(ms, () => end(false));
+    s.on('connect', () => end(true));
+    s.on('error', () => end(false));
+  });
 }
 
 function run([bin, ...args], stdin) {
@@ -169,8 +184,10 @@ async function handle(req, res) {
   const action = ACTIONS[id];
   const p = await readBody(req);
   const argv = action.cmd(p);
-  if (/^(k8s|helm)\./.test(id) && !(await contexts()).some((c) => c.local && c.name === p.ctx)) {
-    return json(403, { ok: false, err: `"${p.ctx}" is not a cluster on this machine` });
+  if (/^(k8s|helm)\./.test(id)) {
+    const c = (await contexts()).find((x) => x.local && x.name === p.ctx);
+    if (!c) return json(403, { ok: false, err: `"${p.ctx}" is not a cluster on this machine` });
+    if (!(await reachable(c.server))) return json(503, { ok: false, err: `${p.ctx} is not running` });
   }
   if (action.stream) return stream(argv, res, action.keep);
   json(200, action.detach ? await detach(argv) : await run(argv, action.stdin?.(p)));
@@ -189,4 +206,4 @@ if (require.main === module) {
   server.on('error', (e) => { console.error(e.code === 'EADDRINUSE' ? `Port ${PORT} is in use. Try: PORT=7071 npm start` : e.message); process.exit(1); });
   server.listen(PORT, '127.0.0.1', () => console.log(`Dockyard: http://localhost:${PORT}`));
 }
-module.exports = { server, ACTIONS, isLocalCluster };
+module.exports = { server, ACTIONS, isLocalCluster, reachable };

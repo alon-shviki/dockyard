@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const http = require('node:http');
-const { server, ACTIONS, isLocalCluster } = require('./server.js');
+const { server, ACTIONS, isLocalCluster, reachable } = require('./server.js');
 
 test('only clusters on this machine count as local', () => {
   const minikube = [{ name: 'cluster_info', extension: { provider: 'minikube.sigs.k8s.io' } }];
@@ -13,6 +13,16 @@ test('only clusters on this machine count as local', () => {
   }
   assert(!isLocalCluster({ server: 'https://127.0.0.1:1', 'proxy-url': 'http://x' }));
   assert(!isLocalCluster(undefined));
+});
+
+test('a stopped cluster is detected quickly', async (t) => {
+  const s = http.createServer().listen(0, '127.0.0.1');
+  await new Promise((r) => s.on('listening', r));
+  t.after(() => s.close());
+  assert.equal(await reachable(`https://127.0.0.1:${s.address().port}`), true);
+  const start = Date.now();
+  assert.equal(await reachable('https://192.0.2.1:8443', 200), false); // TEST-NET, never answers
+  assert(Date.now() - start < 1000);
 });
 
 test('names cannot become flags and verbs are allowlisted', () => {
