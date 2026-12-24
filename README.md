@@ -67,6 +67,8 @@ What it does not protect against:
 - An SSH tunnel to a remote cluster on a loopback port looks like a local cluster.
 - Secrets and environment variables are visible in the page through Edit and Inspect.
 
+To report a vulnerability, use [private reporting](https://github.com/alon-shviki/dockyard/security/advisories/new) instead of a public issue.
+
 ## Development
 
 ```bash
